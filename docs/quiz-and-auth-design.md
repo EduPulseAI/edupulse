@@ -12,7 +12,8 @@ EduPulse becomes the candidate-facing app: candidates sign in through Auth0, pra
 - The quiz service reads questions from the question bank and stops owning question text.
 - auth-service is retired. Services validate Auth0 tokens directly.
 - The adaptive loop keeps working: answers to Kafka, engagement scoring, difficulty adjustment.
-- The frontend is rebuilt on next-feature 0.2.4 or later, based on quizzer-frontend.
+- The frontend is rebuilt from scratch on the latest next-feature. quizzer-frontend is cluttered and is only a reference.
+- profile-service is deferred. It stays on 1.0.5 and accepts only auth-service tokens, so profiles and resume upload do not work for candidates who sign in with Auth0 until it is upgraded.
 
 **Out of scope for now**
 
@@ -69,7 +70,7 @@ Candidates sign in once with Auth0, every EduPulse service validates that token,
 1. The frontend uses Auth.js with the Auth0 provider and its own Auth0 application, separate from Kasm’s. GitHub is the only login option.
 2. The Next.js server keeps the access token in the session and calls the gateway with it, so the token never reaches browser code.
 3. The gateway forwards the `Authorization` header. Each service lists Auth0, with the EduPulse API audience, under `jwt.trust.issuers` in the 2.0.x jwt starter.
-4. The Auth0 login action adds the role to the access token as an `edupulse_roles` list, because Auth0 reserves the claim name `roles`. The starter reads a list claim from configuration, so no custom mapper is needed.
+4. Auth0 puts the permissions of the user’s roles in the access token (RBAC), in the `permissions` claim. The starter’s `auth0` preset reads them, so no custom claim or mapper is needed.
 5. The first request creates the student row, keyed by issuer and subject. The student always comes from the token, never from the request body, and candidates can open only their own sessions.
 
 **What changes in the data**
@@ -79,13 +80,13 @@ Candidates sign in once with Auth0, every EduPulse service validates that token,
 | `students`                                           | Add `idp_issuer` and `idp_subject`, unique together. Keep the UUID `id` so Kafka events and progress rows stay valid. Email is stored but never used as a key.    |
 | `users`, `accounts`, `sessions`, verification tokens | Stop writing. Export once for linking, then drop.                                                                                                                 |
 | `/api/auth/*` and the gateway route                  | Remove after the frontend cuts over.                                                                                                                              |
-| Roles                                                | Roles follow GitHub organization membership: active members are candidates and organization owners are admins. Role names do not include the organization’s name. |
+| Roles                                                | Auth0 is the source of truth. Roles hold permissions there, and services check permissions, never role names. GitHub organization membership only sets the first role. |
 
 **Service-to-service calls.** The quiz service calls the bank with a short-lived token it signs itself, using the 2.0.x starter’s service-token client. The bank adds the quiz service as a trusted issuer through its public key. The bank does not trust Auth0, so candidate tokens cannot read it.
 
-**Access gate.** Anyone with a GitHub account can authenticate with Auth0, so the login action checks GitHub organization membership and refuses people who are not active members. It uses a GitHub token with read access to members, and logins fail if that token expires or GitHub is down. Test with a member, a removed member and an outside account before launch. There is no limited-access tier. Refusing outsiders is a working assumption until tenant-based access is designed, so keep the organization name in one setting that a tenant lookup can replace later.
+**Access gate.** Anyone with a GitHub account can authenticate with Auth0, so the login action refuses users without an EduPulse role. On a first sign-in it gives organization owners the admin role and other active members the candidate role, saved in Auth0. After that only the Auth0 role counts, so someone outside the organization can be let in by giving them a role, and leaving the organization does not remove access: remove the role as well. The first sign-in needs GitHub and fails if its token expires; later ones do not. The setup is in `infra/auth0/README.md`. Keep the organization name in one setting that a tenant lookup can replace later.
 
-**Phase 2 so far.** quiz-service accepts Auth0 tokens with its `auth0` profile and creates students from the token (`V2__student_identity.sql`); `/api/students` is gone from it. The login action is `infra/auth0/post-login.js`. Still to do: create the Auth0 application and install the action, move profile-service to the issuer and subject, and switch the frontend to the Auth0 provider.
+**Phase 2 so far.** quiz-service accepts Auth0 tokens with its `auth0` profile and creates students from the token (`V2__student_identity.sql`); `/api/students` is gone from it. The login action is `infra/auth0/post-login.js`. Still to do: create the Auth0 application and install the action, and build the frontend sign-in.
 
 **Linking existing accounts.** The frontend sent the auth-service user ID as the student ID, so old sessions and progress are keyed by it. `scripts/auth/link-students.sql` turns each user into a student with that ID straight after quiz-service first runs V2, and moves the ones with a GitHub account to their Auth0 subject at cutover. auth-service only has password sign-in, so there may be few or no GitHub accounts, and everyone else starts fresh. If auth-service `accounts` rows have provider GitHub, `providerAccountId` is the GitHub numeric ID. Compare it with the ID in the Auth0 subject, which is `github|` plus that number, rather than matching on email or name. Accounts that do not match start fresh. profile-service needs the same change: it finds a profile by the username in the token, so it needs the issuer and subject columns and the 2.0.x parent before candidates switch to Auth0.
 
@@ -98,7 +99,7 @@ The quiz service keeps references to bank question versions, plus what the bank 
 | Quiz service today                                | After the change                                                                                               |
 |---------------------------------------------------|----------------------------------------------------------------------------------------------------------------|
 | `questions.question_text`                         | Read from the bank by question ID and version.                                                                 |
-| `questions.difficulty_level` (1 to 5 enum)        | The bank’s intensity value on scale 1, which is also 1 to 5. Sessions store `current_intensity` as an integer. |
+| `questions.difficulty_level` (1 to 5 enum)        | The bank’s intensity value on scale 1, which is also 1 to 5. A question without one counts as the middle of the scale. Sessions store `current_intensity` as an integer. |
 | `questions.tag` and `topics.skill`                | Bank tags. A topic becomes a saved tag filter (labels plus any or all).                                        |
 | `answer_choices`, `correct_answer`, `explanation` | A new append-only `mcq_option_set` table, pinned to a question ID and version.                                 |
 | `sessions.current_question`                       | The question ID and version being asked.                                                                       |
@@ -108,18 +109,22 @@ The quiz service keeps references to bank question versions, plus what the bank 
 **Two practice modes**
 
 - **Prep review.** Open questions from the candidate’s own prep list, which IMS provides. The candidate rates each one. No options are needed.
-- **MCQ quiz.** Only questions whose current version has at least the approval threshold of MCQ approvals (2 today, a bank setting) and an option set for that same version. A new question version has no option set until someone adds one, so stale options are never shown against changed text.
+- **MCQ quiz.** Only questions whose current version has an option set for that same version. The bank’s MCQ approvals are not used: the pool can be thousands of questions, and an editor has already saved each option set. A new question version has no option set until someone adds one, so stale options are never shown against changed text.
 
 **Choosing the next question**
 
 1. Search the bank by the topic’s tags (`GET /api/v1/questions`, all or any mode).
-2. Fetch the hits with `POST /api/v1/questions:batch-get` and `include=intensity,approvals`, up to 200 IDs a call.
-3. Keep questions near the target intensity, drop the last five asked (the existing Redis list), and for MCQ mode drop any without a matching option set.
+2. Fetch the hits with `POST /api/v1/questions:batch-get` and `include=intensity`, up to 200 IDs a call.
+3. Keep questions near the target intensity (no intensity counts as the middle, and `next` returns it as null so the frontend can show "Unranked"), drop the last five asked (the existing Redis list), and for MCQ mode drop any without a matching option set.
 4. The bandit’s -2 to +2 adjustment moves the target, clamped to the bank’s current scale minimum and maximum.
 
 The candidate pool is cached in Redis with a one-hour TTL and cleared when the quiz service consumes the bank’s four events (`created`, `version-created`, `tags-changed`, `retired`). The bank search has no intensity filter, which is why step 2 exists. Adding one later would remove that step.
 
-**Existing quiz-service questions.** Import them through the bank’s admin import so IDs are kept, tagged from their topic, with their answer choices becoming option sets for that first version. They arrive with no approvals, so nothing appears in MCQ mode until reviewers approve it.
+**Existing quiz-service questions.** Not imported. The bank-backed pool starts fresh, and the old tables are dropped in phase 4.
+
+**Writing options.** Editors and admins write option sets on a screen in EduPulse, through `PUT /api/quiz/admin/questions/{id}/versions/{v}/options`. Each set records whether a person or a model wrote it (`source`). It needs the `options:write` permission. Until someone is given the editor role in Auth0, only organization owners have it.
+
+**Agents, later.** Under consideration, not designed: an MCP server on EduPulse so editors and candidates can use their own agent, for example to draft options for a question. EduPulse would then need no Gemini of its own. Keep every editor action a plain API call with its own role check, so an MCP server can be a thin layer over the same endpoints.
 
 ## Data model, APIs and events
 
@@ -134,7 +139,7 @@ The quiz database gains two tables and changes three; the API loses question and
 | `students` | Add `idp_issuer` and `idp_subject`, unique together. Email is optional and no longer unique. `pwd_hash` is unused and is dropped in phase 4. |
 | `sessions` | `current_question_id` loses its foreign key and gains `current_question_version`. `current_difficulty` becomes `current_intensity`. Add `mode` (PREP or MCQ). |
 | `topics` | Add `tag_labels` (JSON) and `tag_mode` (ANY or ALL). |
-| `questions`, `answer_choices` | Dropped after the import is verified. |
+| `questions`, `answer_choices` | Dropped in phase 4. |
 
 **Quiz API.** The `/api/quiz` paths stay where they are.
 
@@ -142,7 +147,7 @@ The quiz database gains two tables and changes three; the API loses question and
 - `GET /api/quiz/questions/next` returns question ID, version, text, tags and, in MCQ mode, the options without the correct flag.
 - `POST /api/quiz/answer/submit` adds `questionVersion` and returns the correct option and explanation in MCQ mode.
 - `POST /api/quiz/prep/ratings` records a self-rating for a prep question.
-- `PUT /api/quiz/admin/questions/{id}/versions/{v}/options` writes an option set. Admin only.
+- `PUT /api/quiz/admin/questions/{id}/versions/{v}/options` writes an option set, and `GET` reads the current one with the correct option. Needs `options:write` or `options:read`.
 - Removed: question create and list, `POST /api/quiz/questions/generate`, and `/api/students`. The gateway drops its `/api/students` route.
 
 **Events**
@@ -158,11 +163,11 @@ The work runs in four phases, and each ends at a gate made of cases from the tes
 flowchart LR
     p1["1 Prepare<br/>Upgrade quiz-service to the 2.0.x parent<br/>Close open endpoints"]
     p2["2 Sign-in<br/>New Auth0 app with the org check<br/>Auth.js sign-in<br/>Old and new tokens"]
-    p3["3 Bank-backed quiz<br/>Option sets, import<br/>MCQ and prep modes<br/>Intensity targeting<br/>Bank events clear cache"]
+    p3["3 Bank-backed quiz<br/>Option sets<br/>MCQ and prep modes<br/>Intensity targeting<br/>Bank events clear cache"]
     p4["4 Cutover<br/>Answer event fields<br/>Switch the frontend<br/>Remove auth-service<br/>Drop old tables"]
     p1 -->|"Gate: tests pass, paths closed"| p2
     p2 -->|"Gate: S1 to S5, L1 to L3"| p3
-    p3 -->|"Gate: M1 to M5, N1 to N5, X1"| p4
+    p3 -->|"Gate: M1 to M5, N1 to N5"| p4
     p4 -->|"Gate: E1 to E4, X2"| done(["Done"])
 ```
 
@@ -175,20 +180,19 @@ Every phase must pass the cases for the areas it touches, in the same style as t
 | ID | Combination                                                          | Expected                                                                                      |
 |----|----------------------------------------------------------------------|-----------------------------------------------------------------------------------------------|
 | S1 | Active GitHub organization member signs in to EduPulse               | One student row is created, however many times they sign in.                                  |
-| S2 | Removed member signs in from a private browser tab                   | Refused by the Auth0 login action. No student row.                                            |
+| S2 | User whose EduPulse role and organization membership were removed     | Refused by the Auth0 login action at the next sign-in. No student row for a new user.         |
 | S3 | Expired token, or a token from another issuer, sent to the quiz API  | `401`.                                                                                        |
-| S4 | Candidate token sent to the admin option endpoint                    | `403`.                                                                                        |
+| S4 | Token without `options:write` sent to the admin option endpoint      | `403`.                                                                                        |
 | S5 | Candidate token sent straight to the bank                            | `401`. The bank does not trust Auth0 as an issuer.                                            |
 | L1 | Old account with a GitHub ID that matches the Auth0 subject          | Linked, progress rows kept.                                                                   |
 | L2 | Old account with no match                                            | New student, nothing merged.                                                                  |
 | L3 | Two Auth0 users with the same email                                  | Never linked by email.                                                                        |
 | N1 | Topic with two tags in ANY mode, then ALL mode                       | ALL returns a subset of ANY.                                                                  |
 | N2 | Target intensity 4 and a +2 bandit adjustment                        | Clamped to the scale maximum.                                                                 |
-| N3 | Pool contains questions with no intensity                            | Defined behaviour, set by the open question below.                                            |
+| N3 | Pool contains questions with no intensity                            | Chosen as if at the scale midpoint, and returned with a null intensity.                       |
 | N4 | Pool smaller than the five recent questions                          | Recent exclusion relaxes. Today the service throws `NotFound`.                                |
 | N5 | Question retired while a session is open                             | Not served again once the event clears the cache.                                             |
-| M1 | Approvals at the threshold and an option set for the current version | Served in MCQ mode.                                                                           |
-| M2 | Approvals below the threshold                                        | Not served in MCQ mode.                                                                       |
+| M1 | An option set for the current version                                | Served in MCQ mode, whatever its approvals.                                                   |
 | M3 | New question version, no option set yet                              | Not served in MCQ mode. Served in prep mode.                                                  |
 | M4 | Second option set written for one version                            | The newest is used. The older row stays.                                                      |
 | M5 | Any `next` response in MCQ mode                                      | Never contains the correct option.                                                            |
@@ -197,12 +201,11 @@ Every phase must pass the cases for the areas it touches, in the same style as t
 | E2 | Old consumer reads the new event                                     | Reads without error.                                                                          |
 | E3 | Bank `version-created` event                                         | The cached pool for that question’s tags is cleared.                                          |
 | E4 | Time spent on an answer                                              | Never negative.                                                                               |
-| X1 | Import of existing quiz questions                                    | IDs kept, counts match, zero approvals.                                                       |
 | X2 | After cutover                                                        | No route or code refers to auth-service.                                                      |
 
 ## Risks, decisions and open questions
 
-The largest risks are locking candidates out during the auth cutover and running two Kafka clusters. Seven questions are still open.
+The largest risks are locking candidates out during the auth cutover and running two Kafka clusters. Three questions are still open.
 
 **Decided**
 
@@ -213,10 +216,10 @@ The largest risks are locking candidates out during the auth cutover and running
 - Each service builds from its own Dockerfile, and `docker-compose.yml` at the repository root runs the local stack. Image settings are gone from the service POMs. GitHub Actions will build and push images later; until then `scripts/docker/build-images.sh` does.
 - quiz-service moves to the 2.0.x starters first. The other services follow gradually.
 - quiz-service accepts tokens from auth-service, checked with the shared `JWT_SECRET`, and from Auth0 when its `auth0` profile is on. auth-service tokens stop at the phase 4 cutover.
-- The login action puts `CANDIDATE`, and `ADMIN` for organization owners, in `edupulse_roles`. It looks members up by GitHub ID, not username.
+- Auth0 owns roles and permissions: `quiz:take`, `options:read` and `options:write` so far. The login action looks members up by GitHub ID, not username.
 - Question generation is off by default (`AI_CHAT_MODEL=none`) and answers `503`. Spring AI 2 replaced the Vertex AI Gemini starter with Google GenAI.
 - Question generation is paused, and onboarding-platform drops below this work.
-- EduPulse has no limited-access tier for people outside the GitHub organization. Tenant-based access may come later and is not designed here.
+- EduPulse has no limited-access tier. People outside the GitHub organization need a role in Auth0. Tenant-based access may come later and is not designed here.
 
 **Risks**
 
@@ -233,8 +236,8 @@ The largest risks are locking candidates out during the auth cutover and running
 
 - [ ] Move EduPulse onto the bank’s Kafka cluster, or keep two clusters with a second consumer?
 - [ ] Does EduPulse need an instructor role? `sessions.instructor_id` exists today.
-- [ ] Questions with no intensity: serve at the scale midpoint, or leave out of adaptive mode?
-- [ ] Import the existing quiz-service questions, or start the bank-backed pool fresh?
-- [ ] Who writes option sets until generation returns: reviewers in IMS, or an admin screen in EduPulse?
+- [x] Questions with no intensity: serve at the scale midpoint, or leave out of adaptive mode? Serve at the midpoint, shown as unranked.
+- [x] Import the existing quiz-service questions, or start the bank-backed pool fresh? Start fresh.
+- [x] Who writes option sets until generation returns: reviewers in IMS, or an admin screen in EduPulse? Editors, in EduPulse.
 - [ ] Should bank search get an intensity filter, to drop the batch-get step?
-- [ ] Rebuild the frontend from scratch, or upgrade quizzer-frontend in place?
+- [x] Rebuild the frontend from scratch, or upgrade quizzer-frontend in place? Rebuild.
