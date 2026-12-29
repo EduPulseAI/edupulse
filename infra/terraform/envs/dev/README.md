@@ -27,7 +27,7 @@ cp .env.example .env
 # Edit .env with your actual credentials
 
 # 4. Return to dev environment directory
-cd infra/envs/dev
+cd infra/terraform/envs/dev
 
 # 5. Initialize Terraform
 terraform init
@@ -255,7 +255,7 @@ Example GitHub Actions workflow:
 ```yaml
 - name: Terraform Apply
   run: |
-    cd infra/envs/dev
+    cd infra/terraform/envs/dev
     terraform init
     terraform apply -auto-approve
   env:

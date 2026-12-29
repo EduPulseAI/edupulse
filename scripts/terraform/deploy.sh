@@ -268,7 +268,7 @@ fi
 # -----------------------------------------------------------------------------
 # Terraform operations
 # -----------------------------------------------------------------------------
-TERRAFORM_DIR="$PROJECT_ROOT/infra/envs/$ENV"
+TERRAFORM_DIR="$PROJECT_ROOT/infra/terraform/envs/$ENV"
 
 if [[ ! -d "$TERRAFORM_DIR" ]]; then
     log_error "Terraform directory not found: $TERRAFORM_DIR"
@@ -391,12 +391,13 @@ if [[ "$BUILD_IMAGES" == true ]]; then
 
     # List of services to build
     SERVICES=(
-        "event-ingest-service"
-        "quizzer"
-        "bandit-engine"
-        "tip-service"
-        "content-adapter"
-        "realtime-gateway"
+        "eureka-server"
+        "api-gateway"
+        "quiz-service"
+        "engagement-service"
+        "sse-service"
+        "profile-service"
+        "auth-service"
     )
 
     BACKEND_DIR="$PROJECT_ROOT/backend"
@@ -419,7 +420,7 @@ if [[ "$BUILD_IMAGES" == true ]]; then
         IMAGE_TAG="${IMAGE_TAG:-latest}"
         IMAGE_URI="$ARTIFACT_REGISTRY_URL/$service:$IMAGE_TAG"
 
-        if docker build -t "$IMAGE_URI" "$SERVICE_DIR"; then
+        if docker build --build-context common="$BACKEND_DIR/common" -t "$IMAGE_URI" "$SERVICE_DIR"; then
             log_success "Built $service"
 
             log_info "Pushing $service to Artifact Registry..."

@@ -178,7 +178,7 @@ brew install jq          # macOS
    gsutil versioning set on gs://${PROJECT_ID}-terraform-state-dev
    ```
 
-   Then update `infra/envs/dev/backend.tf`:
+   Then update `infra/terraform/envs/dev/backend.tf`:
    ```hcl
    bucket = "<YOUR_PROJECT_ID>-terraform-state-dev"
    ```
@@ -530,7 +530,7 @@ The script prints:
 
 ### Step 1: Configure Terraform Backend
 
-Edit `infra/envs/dev/backend.tf` and replace placeholder:
+Edit `infra/terraform/envs/dev/backend.tf` and replace placeholder:
 
 ```hcl
 terraform {
@@ -543,7 +543,7 @@ terraform {
 
 ### Step 2: Configure Variables
 
-Edit `infra/envs/dev/terraform.tfvars` (or copy and customize):
+Edit `infra/terraform/envs/dev/terraform.tfvars` (or copy and customize):
 
 ```hcl
 project_id  = "edupulse-483220"       # Your GCP project ID
@@ -557,7 +557,7 @@ environment = "dev"                   # Environment name
 ### Step 3: Initialize Terraform
 
 ```bash
-cd infra/envs/dev
+cd infra/terraform/envs/dev
 
 # Initialize Terraform (downloads providers, configures backend)
 terraform init
@@ -658,7 +658,7 @@ gcloud run services update event-ingest-service \
 ### Deploy Artifact Registry Only
 
 ```bash
-cd infra/envs/dev
+cd infra/terraform/envs/dev
 
 # Target only artifact registry module
 terraform apply -target=module.artifact_registry
@@ -1045,7 +1045,7 @@ gcloud run services update-traffic event-ingest-service \
 
 ```bash
 # Update terraform.tfvars or variables
-vim infra/envs/dev/terraform.tfvars
+vim infra/terraform/envs/dev/terraform.tfvars
 
 # Plan changes
 terraform plan

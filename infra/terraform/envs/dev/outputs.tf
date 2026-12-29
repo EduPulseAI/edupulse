@@ -224,12 +224,12 @@ output "next_steps" {
 
   3. Build and push container images:
      # Example for quiz-service
-     cd ../../../backend/quiz-service
-     docker build -t ${module.artifact_registry.repository_full_path}/quiz-service:latest .
+     cd ../../../../backend/quiz-service
+     docker build --build-context common=../common -t ${module.artifact_registry.repository_full_path}/quiz-service:latest .
      docker push ${module.artifact_registry.repository_full_path}/quiz-service:latest
 
      # Or use the deploy script (once created):
-     # ../../../scripts/deploy_with_terraform.sh
+     # ../../../../scripts/terraform/deploy.sh
 
   4. Deploy Cloud Run services:
      terraform apply
