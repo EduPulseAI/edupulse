@@ -40,7 +40,7 @@ Java 21, Spring Boot 4 with the 2.0.x `spring-boot-base` and `spring-boot-jwt` s
 
 ## Commands
 
-Run from a service directory. New integration tests use TestContainers, so Docker must be running. The quiz service has no Flyway or TestContainers until phase 1 adds them.
+Run from a service directory. Integration tests use TestContainers, so Docker must be running. Where container ports are only reachable on localhost (rootless Docker), set `TESTCONTAINERS_HOST_OVERRIDE=localhost`.
 
 ```bash
 ./mvnw test

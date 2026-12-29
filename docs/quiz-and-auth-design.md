@@ -34,11 +34,12 @@ The quiz service owns its own questions and the auth service owns its own accoun
 | quizzer-frontend   | Nx workspace. Auth.js with JWT sessions and a Prisma adapter dependency.                                                                                                                                                                                                 | Rebuild on next-feature 0.2.4 or later.                                                                 |
 | quizzer-service    | The earlier question bank.                                                                                                                                                                                                                                               | Deprecated. Stop writes.                                                                                |
 
-Three things in the code affect the plan:
+Four things in the code affect the plan:
 
-- quiz-service sets `jwt.security.public-paths: /**` in its base `application.yaml`, and the dev and local profiles repeat it. The docker and prod profiles do not override it, so its endpoints are open in every profile. Sessions also take the student ID from the request and have no owner check.
+- quiz-service used to set `jwt.security.public-paths: /**`. The 2.0.x upgrade removed it: only docs, health and error paths are public, and every other endpoint needs a token. Sessions still take the student ID from the request and have no owner check.
+- With Actuator present, the jwt starter's own security chain backs off (seen on 1.0.5 and 2.0.1), so configured public paths and valid tokens get `401`. quiz-service declares its own chain, as the bank does. auth-service stays on 1.0.5 and excludes Actuator's chain in its configuration, because Auth0 replaces it soon. profile-service on 1.0.5 still has the problem. The starter fix is planned for 2.0.2 ([issue 24](https://github.com/catuns-spring-boot/spring-boot-jwt/issues/24)); remove both workarounds then.
 - `submitAnswer` computes time spent as `Duration.between(now, session.updatedAt)`, which looks reversed and gives a negative value. Engagement scoring reads that field, so check it before relying on the scores.
-- Both services use `base-starter-parent` 1.0.5, because the 1.0.3 and 1.0.4 snapshots they used are no longer published. Trusting external issuers and the HTTP interface clients need the 2.0.x parent (Spring Boot 4.2, Java 21).
+- quiz-service is on `base-starter-parent` 2.0.0 and the 2.0.1 jwt starter. auth-service is on 1.0.5, because the 1.0.3 and 1.0.4 snapshots are no longer published. Trusting external issuers and the HTTP interface clients need the 2.0.x parent (Spring Boot 4.2, Java 21).
 
 ## Target architecture
 
@@ -120,7 +121,7 @@ The candidate pool is cached in Redis with a one-hour TTL and cleared when the q
 
 ## Data model, APIs and events
 
-The quiz database gains two tables and changes three; the API loses question and student management; the answer event gains optional fields. Each database change needs a Flyway migration. The quiz service has no Flyway or TestContainers today (Hibernate updates its schema in dev and docker), so phase 1 adds both, starting with a baseline migration of the current tables.
+The quiz database gains two tables and changes three; the API loses question and student management; the answer event gains optional fields. Each database change needs a Flyway migration. The quiz service has both Flyway and TestContainers. `V1__baseline.sql` holds the tables as they were; a database that already has them is marked as version 1 and keeps its data. Hibernate only validates the schema, in every profile, so changes start at `V2`.
 
 **Database**
 
@@ -153,7 +154,7 @@ The work runs in four phases, and each ends at a gate made of cases from the tes
 
 ```mermaid
 flowchart LR
-    p1["1 Prepare<br/>Upgrade quiz-service and auth-service to the 2.0.x parent<br/>Close open endpoints"]
+    p1["1 Prepare<br/>Upgrade quiz-service to the 2.0.x parent<br/>Close open endpoints"]
     p2["2 Sign-in<br/>New Auth0 app with the org check<br/>Auth.js sign-in<br/>Old and new tokens"]
     p3["3 Bank-backed quiz<br/>Option sets, import<br/>MCQ and prep modes<br/>Intensity targeting<br/>Bank events clear cache"]
     p4["4 Cutover<br/>Answer event fields<br/>Switch the frontend<br/>Remove auth-service<br/>Drop old tables"]
@@ -209,6 +210,8 @@ The largest risks are locking candidates out during the auth cutover and running
 - Service calls use Spring HTTP interface clients, not Feign.
 - Each service builds from its own Dockerfile, and `docker-compose.yml` at the repository root runs the local stack. Image settings are gone from the service POMs. GitHub Actions will build and push images later; until then `scripts/docker/build-images.sh` does.
 - quiz-service moves to the 2.0.x starters first. The other services follow gradually.
+- Until Auth0 arrives in phase 2, quiz-service accepts tokens from auth-service, checked with the shared `JWT_SECRET`.
+- Question generation is off by default (`AI_CHAT_MODEL=none`) and answers `503`. Spring AI 2 replaced the Vertex AI Gemini starter with Google GenAI.
 - Question generation is paused, and onboarding-platform drops below this work.
 - EduPulse has no limited-access tier for people outside the GitHub organization. Tenant-based access may come later and is not designed here.
 
@@ -220,7 +223,7 @@ The largest risks are locking candidates out during the auth cutover and running
 | Two Kafka clusters (Confluent for EduPulse, Aiven for the bank) | Start with a second consumer connection in the quiz service. Decide on one cluster before engagement-service changes.       |
 | Stale question pool                                             | Clear the Redis pool on bank events and keep the one-hour TTL as a backstop.                                                |
 | Difficulty and intensity are different ideas                    | Map by value on scale 1 at first, and store intensity on events so engagement history can be read by scale version.         |
-| Spring Boot 4.2 upgrade mixed with feature work                 | Upgrade quiz-service and auth-service first as their own phase.                                                             |
+| Spring Boot 4.2 upgrade mixed with feature work                 | Upgrade quiz-service first as its own phase.                                                             |
 | Open endpoints                                                  | Fix `public-paths: /**` before anything else is exposed through the gateway.                                                |
 
 **Open questions**
