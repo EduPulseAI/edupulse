@@ -36,10 +36,10 @@ The quiz service owns its own questions and the auth service owns its own accoun
 
 Four things in the code affect the plan:
 
-- quiz-service used to set `jwt.security.public-paths: /**`. The 2.0.x upgrade removed it: only docs, health and error paths are public, and every other endpoint needs a token. Sessions still take the student ID from the request and have no owner check.
-- With Actuator present, the jwt starter's own security chain backs off (seen on 1.0.5 and 2.0.1), so configured public paths and valid tokens get `401`. quiz-service declares its own chain, as the bank does. auth-service stays on 1.0.5 and excludes Actuator's chain in its configuration, because Auth0 replaces it soon. profile-service on 1.0.5 still has the problem. The starter fix is planned for 2.0.2 ([issue 24](https://github.com/catuns-spring-boot/spring-boot-jwt/issues/24)); remove both workarounds then.
+- quiz-service used to set `jwt.security.public-paths: /**`. The 2.0.x upgrade removed it: only docs, health and error paths are public, and every other endpoint needs a token. The student now comes from the token, and candidates can open only their own sessions.
+- With Actuator present, the jwt starter's own security chain backed off up to 2.0.1, so configured public paths and valid tokens got `401`. 2.0.2 fixes it ([issue 24](https://github.com/catuns-spring-boot/spring-boot-jwt/issues/24)), and quiz-service uses the starter's chain again. auth-service and profile-service are on 1.0.5, which has no fix, so they exclude Actuator's chain in their configuration. Remove that from profile-service when it moves to 2.0.x; Auth0 replaces auth-service.
 - `submitAnswer` computes time spent as `Duration.between(now, session.updatedAt)`, which looks reversed and gives a negative value. Engagement scoring reads that field, so check it before relying on the scores.
-- quiz-service is on `base-starter-parent` 2.0.0 and the 2.0.1 jwt starter. auth-service is on 1.0.5, because the 1.0.3 and 1.0.4 snapshots are no longer published. Trusting external issuers and the HTTP interface clients need the 2.0.x parent (Spring Boot 4.2, Java 21).
+- quiz-service is on `base-starter-parent` 2.0.0 and the 2.0.2-SNAPSHOT jwt starter, to be replaced by the 2.0.2 release before it is deployed. auth-service is on 1.0.5, because the 1.0.3 and 1.0.4 snapshots are no longer published. Trusting external issuers and the HTTP interface clients need the 2.0.x parent (Spring Boot 4.2, Java 21).
 
 ## Target architecture
 
@@ -85,7 +85,9 @@ Candidates sign in once with Auth0, every EduPulse service validates that token,
 
 **Access gate.** Anyone with a GitHub account can authenticate with Auth0, so the login action checks GitHub organization membership and refuses people who are not active members. It uses a GitHub token with read access to members, and logins fail if that token expires or GitHub is down. Test with a member, a removed member and an outside account before launch. There is no limited-access tier. Refusing outsiders is a working assumption until tenant-based access is designed, so keep the organization name in one setting that a tenant lookup can replace later.
 
-**Linking existing accounts.** If auth-service `accounts` rows have provider GitHub, `providerAccountId` is the GitHub numeric ID. Compare it with the ID in the Auth0 subject, which is `github|` plus that number, rather than matching on email or name. Accounts that do not match start fresh. profile-service needs the same change: it finds a profile by the username in the token, so it needs the issuer and subject columns and the 2.0.x parent before candidates switch to Auth0.
+**Phase 2 so far.** quiz-service accepts Auth0 tokens with its `auth0` profile and creates students from the token (`V2__student_identity.sql`); `/api/students` is gone from it. The login action is `infra/auth0/post-login.js`. Still to do: create the Auth0 application and install the action, move profile-service to the issuer and subject, and switch the frontend to the Auth0 provider.
+
+**Linking existing accounts.** The frontend sent the auth-service user ID as the student ID, so old sessions and progress are keyed by it. `scripts/auth/link-students.sql` turns each user into a student with that ID straight after quiz-service first runs V2, and moves the ones with a GitHub account to their Auth0 subject at cutover. auth-service only has password sign-in, so there may be few or no GitHub accounts, and everyone else starts fresh. If auth-service `accounts` rows have provider GitHub, `providerAccountId` is the GitHub numeric ID. Compare it with the ID in the Auth0 subject, which is `github|` plus that number, rather than matching on email or name. Accounts that do not match start fresh. profile-service needs the same change: it finds a profile by the username in the token, so it needs the issuer and subject columns and the 2.0.x parent before candidates switch to Auth0.
 
 **IMS.** IMS accepts Auth0 candidate tokens on one new endpoint only, which returns the candidate’s question IDs and order with no client information. Accepting them everywhere is unsafe, because IMS’s process list is limited only for users with its own candidate role. IMS stores the Auth0 issuer and subject on the candidate record, and a marketer confirms each link.
 
@@ -129,7 +131,7 @@ The quiz database gains two tables and changes three; the API loses question and
 | --- | --- |
 | `mcq_option_set` (new) | `id`, `question_id`, `question_version`, `options` (JSON list of option ID and text), `correct_option_id`, `explanation`, `source` (MANUAL or AI), `created_by`, `created_at`. Append-only. The newest row for a question and version is current. |
 | `question_response` (new) | `id`, `student_id`, `session_id`, `question_id`, `question_version`, `kind` (MCQ or PREP), `chosen_option_id` or `rating`, `correct`, `time_spent_ms`, `answered_at`. Gives per-version history that today only exists as Kafka events and counters. |
-| `students` | Add `idp_issuer` and `idp_subject`. |
+| `students` | Add `idp_issuer` and `idp_subject`, unique together. Email is optional and no longer unique. `pwd_hash` is unused and is dropped in phase 4. |
 | `sessions` | `current_question_id` loses its foreign key and gains `current_question_version`. `current_difficulty` becomes `current_intensity`. Add `mode` (PREP or MCQ). |
 | `topics` | Add `tag_labels` (JSON) and `tag_mode` (ANY or ALL). |
 | `questions`, `answer_choices` | Dropped after the import is verified. |
@@ -210,7 +212,8 @@ The largest risks are locking candidates out during the auth cutover and running
 - Service calls use Spring HTTP interface clients, not Feign.
 - Each service builds from its own Dockerfile, and `docker-compose.yml` at the repository root runs the local stack. Image settings are gone from the service POMs. GitHub Actions will build and push images later; until then `scripts/docker/build-images.sh` does.
 - quiz-service moves to the 2.0.x starters first. The other services follow gradually.
-- Until Auth0 arrives in phase 2, quiz-service accepts tokens from auth-service, checked with the shared `JWT_SECRET`.
+- quiz-service accepts tokens from auth-service, checked with the shared `JWT_SECRET`, and from Auth0 when its `auth0` profile is on. auth-service tokens stop at the phase 4 cutover.
+- The login action puts `CANDIDATE`, and `ADMIN` for organization owners, in `edupulse_roles`. It looks members up by GitHub ID, not username.
 - Question generation is off by default (`AI_CHAT_MODEL=none`) and answers `503`. Spring AI 2 replaced the Vertex AI Gemini starter with Google GenAI.
 - Question generation is paused, and onboarding-platform drops below this work.
 - EduPulse has no limited-access tier for people outside the GitHub organization. Tenant-based access may come later and is not designed here.
