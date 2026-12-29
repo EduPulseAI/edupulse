@@ -93,7 +93,7 @@ Specific Avro schema definitions are maintained in each service's repository. Re
 
 **Deploying Backend Services?**
 - Refer to [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md) for local Docker Compose setup and GCP deployment instructions
-- Kafka and PostgreSQL infrastructure configuration is in `infra/docker-compose.yml`
+- Kafka and PostgreSQL infrastructure configuration is in `docker-compose.yml` at the repository root, with their config files in `infra/kafka` and `infra/postgres`
 
 **Contributing?**
 - Follow Spring Boot conventions outlined in [CLAUDE.md](../CLAUDE.md)

@@ -110,7 +110,7 @@ The Terraform configuration will:
 2. Set up IAM permissions for service accounts to access secrets
 
 ```bash
-cd infra/envs/dev
+cd infra/terraform/envs/dev
 
 # Initialize Terraform (first time only)
 terraform init
@@ -234,7 +234,7 @@ gcloud projects add-iam-policy-binding edupulse-483220 \
 
 **Solution**:
 ```bash
-cd infra/envs/dev
+cd infra/terraform/envs/dev
 terraform apply  # This creates the secrets
 ```
 

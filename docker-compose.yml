@@ -1,0 +1,239 @@
+# Local stack. Run from the repository root:
+#   docker compose up -d --build                 everything except auth-service
+#   docker compose up -d postgres redis kafka-1  infrastructure only
+#   docker compose --profile auth up -d --build  also auth-service (clone it into backend/ first)
+#
+# Compose reads .env in this directory. Services here always use the local broker, registry
+# and database, whatever cloud values .env holds for the scripts in scripts/.
+name: edupulse
+
+x-kafka-env: &kafka-env
+  SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL: PLAINTEXT
+  SCHEMA_REGISTRY_URL: http://schema-registry:8081
+  # Placeholders without defaults in application.yaml; unused over PLAINTEXT
+  KAFKA_API_KEY: local
+  KAFKA_API_SECRET: local
+  SCHEMA_REGISTRY_API_KEY: local
+  SCHEMA_REGISTRY_API_SECRET: local
+  # One local broker, so topics cannot have the default three replicas
+  APP_KAFKA_REPLICAS: 1
+
+x-database-env: &database-env
+  DATABASE_USER: ${DATABASE_USER:-default}
+  DATABASE_PASSWORD: ${DATABASE_PASSWORD:-password}
+
+x-jwt-env: &jwt-env
+  JWT_SECRET: ${JWT_SIGNING_KEY:-local-development-only-signing-key-do-not-deploy-0123456789abcdef}
+
+x-eureka-env: &eureka-env
+  EUREKA_HOST: eureka-server
+  EUREKA_PORT: 8761
+
+x-gcp-env: &gcp-env
+  GCP_PROJECT_ID: ${PROJECT_ID:-edupulse-483220}
+  GCP_REGION: ${REGION:-us-central1}
+  GOOGLE_APPLICATION_CREDENTIALS: /app/config/vertex-ai-credentials.json
+
+services:
+  eureka-server:
+    build: ./backend/eureka-server
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SERVER_PORT: 8761
+    ports:
+      - "8761:8761"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8761/actuator/health/readiness"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  api-gateway:
+    build: ./backend/api-gateway
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      <<: *eureka-env
+    ports:
+      - "8080:8080"
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+
+  quiz-service:
+    build:
+      context: ./backend/quiz-service
+      additional_contexts:
+        common: ./backend/common
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      BOOTSTRAP_SERVERS: kafka-1:9090
+      <<: [*kafka-env, *database-env, *jwt-env, *gcp-env]
+    volumes:
+      - ./infra/secure:/app/config:ro
+    ports:
+      - "8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      schema-registry:
+        condition: service_healthy
+
+  engagement-service:
+    build:
+      context: ./backend/engagement-service
+      additional_contexts:
+        common: ./backend/common
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      KAFKA_BOOTSTRAP_SERVERS: kafka-1:9090
+      SPRING_KAFKA_STREAMS_REPLICATION_FACTOR: 1
+      <<: *kafka-env
+    ports:
+      - "8082:8080"
+    depends_on:
+      kafka-topics:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+
+  sse-service:
+    build:
+      context: ./backend/sse-service
+      additional_contexts:
+        common: ./backend/common
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      BOOTSTRAP_SERVERS: kafka-1:9090
+      REDIS_HOST: redis
+      <<: *kafka-env
+    ports:
+      - "8083:8080"
+    depends_on:
+      redis:
+        condition: service_started
+      schema-registry:
+        condition: service_healthy
+
+  profile-service:
+    build:
+      context: ./backend/profile-service
+      additional_contexts:
+        common: ./backend/common
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      BOOTSTRAP_SERVERS: kafka-1:9090
+      <<: [*kafka-env, *database-env, *jwt-env, *eureka-env, *gcp-env]
+    volumes:
+      - ./infra/secure:/app/config:ro
+    ports:
+      - "8084:8080"
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+
+  # Not a submodule, and removed in phase 4 of docs/quiz-and-auth-design.md
+  auth-service:
+    profiles: [auth]
+    build: ./backend/auth-service
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      <<: [*database-env, *jwt-env]
+    ports:
+      - "8085:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+
+  redis:
+    image: redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+  # Containers connect on kafka-1:9090, the host on localhost:9092
+  kafka-1:
+    image: apache/kafka:4.1.1
+    ports:
+      - "9092:9092"
+    environment:
+      CLUSTER_ID: "WnLkTHhkQaiJbwP8FClPhw"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9091
+      KAFKA_LISTENERS: PLAINTEXT://:9090,CONTROLLER://:9091,EXTERNAL://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-1:9090,EXTERNAL://localhost:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-1-data:/var/lib/kafka/data
+      - ./infra/kafka:/mnt/shared/config:ro
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    restart: unless-stopped
+
+  # No service creates these, and the engagement stream stops if they are missing at startup
+  kafka-topics:
+    image: apache/kafka:4.1.1
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for topic in quiz.answers session.events; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-1:9090 --create --if-not-exists --topic $$topic
+        done
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:8.1.1
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka-1:9090
+    ports:
+      - "8090:8081"
+    depends_on:
+      kafka-1:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/subjects"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # profile-service migrations create the vector extension
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: ${DATABASE_USER:-default}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-password}
+      POSTGRES_DB: edupulse
+      PGDATA: /data/postgres
+    volumes:
+      - postgres:/data/postgres
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${DATABASE_PORT:-5432}:5432"
+    healthcheck:
+      # Over TCP: the server that runs the init scripts listens on the socket only
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${DATABASE_USER:-default}", "-d", "edupulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  kafka-1-data:
+  postgres:

@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Build and push Docker images for EduPulse backend services using Spring Boot buildpacks
+# Build and push Docker images for EduPulse backend services from their Dockerfiles
 # Usage:
 #   ./build-images.sh [OPTIONS] [SERVICE...]
 #
@@ -13,14 +13,14 @@
 #   --help              Show this help message
 #
 # Services (default: all):
-#   event-ingest-service
-#   quizzer
+#   quiz-service engagement-service sse-service profile-service
+#   auth-service eureka-server api-gateway
 #
 # Examples:
 #   ./build-images.sh                                    # Build all services
 #   ./build-images.sh --push                             # Build and push all services
-#   ./build-images.sh --push --tag dev quizzer           # Build and push quizzer with 'dev' tag
-#   ./build-images.sh --tag v1.0.0 event-ingest-service  # Build event-ingest-service with 'v1.0.0' tag
+#   ./build-images.sh --push --tag dev quiz-service      # Build and push quiz-service with 'dev' tag
+#   ./build-images.sh --tag v1.0.0 sse-service           # Build sse-service with 'v1.0.0' tag
 
 set -e
 
@@ -162,17 +162,14 @@ build_service_image() {
 
     print_info "Version: ${version}"
 
-    # Build image using Spring Boot buildpacks
-    cd "$service_dir"
-
     # Set image name
     local base_image_name="${REGISTRY}/${PROJECT}/${REPOSITORY}/${service}"
     local versioned_image="${base_image_name}:${version}"
 
     print_info "Building image: ${versioned_image}"
 
-    # Build the image with Maven
-    if ./mvnw -Dimage.name="${versioned_image}" spring-boot:build-image -DskipTests; then
+    # Services that use edupulse-common build it from the "common" context; the rest ignore it
+    if docker build --build-context common="${BACKEND_DIR}/common" -t "${versioned_image}" "$service_dir"; then
         print_success "Built ${versioned_image}"
     else
         print_error "Failed to build ${service}"

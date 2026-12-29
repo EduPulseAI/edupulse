@@ -272,10 +272,13 @@ edupulse/
 ├── frontend/
 │   ├── quizzer-frontend (nx monorepo)
 │   └── README.md
-├── infrastructure/
-│   ├── docker/
-│   │   └── docker-compose.yml
+├── infra/
+│   ├── kafka/               (local broker config)
+│   ├── postgres/            (local database init)
 │   └── terraform/
+│       ├── envs/
+│       └── modules/
+├── docker-compose.yml
 ├── scripts/
 │   ├── register-schemas.sh
 │   ├── seed-data.sql
@@ -307,7 +310,7 @@ git clone https://github.com/EduPulseAI/edupulse.git
 cd edupulse
 
 # Start infrastructure (Kafka, PostgreSQL, Redis)
-docker compose -f infra/docker/docker-compose up -d
+docker compose up -d postgres redis kafka-1 schema-registry
 
 # Set environment variables
 cp .env.example .env
