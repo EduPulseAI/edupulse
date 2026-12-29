@@ -65,7 +65,10 @@ services:
       additional_contexts:
         common: ./backend/common
     environment:
-      SPRING_PROFILES_ACTIVE: docker
+      # Auth0 sign-in is on when .env sets AUTH0_ISSUER
+      SPRING_PROFILES_ACTIVE: docker${AUTH0_ISSUER:+,auth0}
+      AUTH0_ISSUER: ${AUTH0_ISSUER:-}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
       BOOTSTRAP_SERVERS: kafka-1:9090
       <<: [*kafka-env, *database-env, *jwt-env, *gcp-env]
     volumes:
