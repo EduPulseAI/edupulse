@@ -11,6 +11,7 @@ docker compose up -d --build                        # everything except auth-ser
 docker compose up -d --build quiz-service           # one service and what it depends on
 docker compose up -d postgres redis kafka-1 schema-registry   # infrastructure only
 docker compose --profile auth up -d --build         # also auth-service, once cloned
+docker compose --profile bank up -d --build         # also a local, empty question bank on port 8088
 ```
 
 | Service            | Host port |
@@ -21,8 +22,11 @@ docker compose --profile auth up -d --build         # also auth-service, once cl
 | sse-service        | 8083      |
 | profile-service    | 8084      |
 | auth-service       | 8085      |
+| question-bank      | 8088      |
 | schema-registry    | 8090      |
 | eureka-server      | 8761      |
+
+A Postgres volume from before the bank was added needs its database once: `docker compose exec postgres createdb -U default question_bank`.
 
 Containers always use the local Postgres, Redis, Kafka and Schema Registry. For Gemini calls, put a service account key at `infra/secure/vertex-ai-credentials.json` (ignored by git).
 

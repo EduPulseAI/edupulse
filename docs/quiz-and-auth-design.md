@@ -113,12 +113,17 @@ The quiz service keeps references to bank question versions, plus what the bank 
 
 **Choosing the next question**
 
-1. Search the bank by the topic’s tags (`GET /api/v1/questions`, all or any mode).
-2. Fetch the hits with `POST /api/v1/questions:batch-get` and `include=intensity`, up to 200 IDs a call.
-3. Keep questions near the target intensity (no intensity counts as the middle, and `next` returns it as null so the frontend can show "Unranked"), drop the last five asked (the existing Redis list), and for MCQ mode drop any without a matching option set.
-4. The bandit’s -2 to +2 adjustment moves the target, clamped to the bank’s current scale minimum and maximum.
+1. Search the bank by the topic’s tags (`GET /api/v1/questions`, all or any mode), and keep the hits whose current version has an option set.
+2. Read their intensity with `POST /api/v1/questions:batch-get` and `include=intensity`, up to 200 IDs a call.
+3. Drop the last five asked, then choose at random among those nearest the target intensity. A question with no intensity, or one from an older scale, counts as the middle. `next` returns the missing intensity as null so the frontend can show "Unranked". A small pool repeats questions, but not twice in a row while it has another.
+4. The target is the current question’s intensity plus the bandit’s adjustment, which the frontend passes to `next` as `adjustment` (-2 to 2), clamped to the bank’s current scale.
+5. Read the chosen question from the bank once more. If it was retired or edited, rebuild the pool and choose again.
 
-The candidate pool is cached in Redis with a one-hour TTL and cleared when the quiz service consumes the bank’s four events (`created`, `version-created`, `tags-changed`, `retired`). The bank search has no intensity filter, which is why step 2 exists. Adding one later would remove that step.
+The candidate pool is cached in Redis with a one-hour TTL and cleared when an editor saves options. Step 5 means a retired or edited question is never served from it, so the quiz service does not need the bank’s events yet: without them, a question that gains or loses a tag is noticed within the hour. The bank search has no intensity filter, which is why step 2 exists.
+
+**Calling the bank.** The quiz service signs a five-minute token about itself (issuer `quiz-service`, audience `question-bank`) with its own RSA key, and the bank checks it with the public key at `/.well-known/jwks.json`. The bank gives it no roles, so it can only read. No student detail is sent. If the bank is down, `start` and `next` answer `503`, and answers can still be submitted.
+
+**Phase 3 so far.** Built in quiz-service: option sets, the bank client, and the MCQ quiz on bank questions (`V3`, `V4`). Sessions from before are closed, because their questions are not in the bank. A completed session is final: `next` answers `409`, and starting the topic again opens a new one. Still to do: prep mode with its IMS endpoint, `question_response`, and the bank’s events. Before deploying: set `JWT_PRIVATE_KEY` (a PKCS#8 PEM RSA key) and `QUESTION_BANK_URL` for quiz-service, and `QUIZ_JWKS_URI` for the bank.
 
 **Existing quiz-service questions.** Not imported. The bank-backed pool starts fresh, and the old tables are dropped in phase 4.
 
@@ -137,15 +142,15 @@ The quiz database gains two tables and changes three; the API loses question and
 | `mcq_option_set` (new) | `id`, `question_id`, `question_version`, `options` (JSON list of option ID and text), `correct_option_id`, `explanation`, `source` (MANUAL or AI), `created_by`, `created_at`. Append-only. The newest row for a question and version is current. |
 | `question_response` (new) | `id`, `student_id`, `session_id`, `question_id`, `question_version`, `kind` (MCQ or PREP), `chosen_option_id` or `rating`, `correct`, `time_spent_ms`, `answered_at`. Gives per-version history that today only exists as Kafka events and counters. |
 | `students` | Add `idp_issuer` and `idp_subject`, unique together. Email is optional and no longer unique. `pwd_hash` is unused and is dropped in phase 4. |
-| `sessions` | `current_question_id` loses its foreign key and gains `current_question_version`. `current_difficulty` becomes `current_intensity`. Add `mode` (PREP or MCQ). |
+| `sessions` | `current_question_id` loses its foreign key and gains `current_question_version`. `current_option_set_id` pins the options the student saw, so an edit cannot change an open question. `topic_id` is new. `current_difficulty` becomes `current_intensity`. Prep mode adds `mode` later. |
 | `topics` | Add `tag_labels` (JSON) and `tag_mode` (ANY or ALL). |
 | `questions`, `answer_choices` | Dropped in phase 4. |
 
 **Quiz API.** The `/api/quiz` paths stay where they are.
 
-- `POST /api/quiz/sessions/start` takes a `mode` and a topic.
+- `POST /api/quiz/sessions/start` takes a topic, and a `mode` once prep mode exists.
 - `GET /api/quiz/questions/next` returns question ID, version, text, tags and, in MCQ mode, the options without the correct flag.
-- `POST /api/quiz/answer/submit` adds `questionVersion` and returns the correct option and explanation in MCQ mode.
+- `POST /api/quiz/answer/submit` returns the correct option and explanation. Option IDs are unique to an option set, so it needs no question version.
 - `POST /api/quiz/prep/ratings` records a self-rating for a prep question.
 - `PUT /api/quiz/admin/questions/{id}/versions/{v}/options` writes an option set, and `GET` reads the current one with the correct option. Needs `options:write` or `options:read`.
 - Removed: question create and list, `POST /api/quiz/questions/generate`, and `/api/students`. The gateway drops its `/api/students` route.
@@ -191,7 +196,7 @@ Every phase must pass the cases for the areas it touches, in the same style as t
 | N2 | Target intensity 4 and a +2 bandit adjustment                        | Clamped to the scale maximum.                                                                 |
 | N3 | Pool contains questions with no intensity                            | Chosen as if at the scale midpoint, and returned with a null intensity.                       |
 | N4 | Pool smaller than the five recent questions                          | Recent exclusion relaxes. Today the service throws `NotFound`.                                |
-| N5 | Question retired while a session is open                             | Not served again once the event clears the cache.                                             |
+| N5 | Question retired while a session is open                             | Not served again, at once: the chosen question is checked with the bank.                      |
 | M1 | An option set for the current version                                | Served in MCQ mode, whatever its approvals.                                                   |
 | M3 | New question version, no option set yet                              | Not served in MCQ mode. Served in prep mode.                                                  |
 | M4 | Second option set written for one version                            | The newest is used. The older row stays.                                                      |
