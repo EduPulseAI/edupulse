@@ -1,6 +1,7 @@
 CREATE DATABASE quiz_service;
 CREATE DATABASE profile_service;
 CREATE DATABASE auth_service;
+CREATE DATABASE question_bank;
 
 -- CREATE EXTENSION IF NOT EXISTS vector;
 -- CREATE EXTENSION IF NOT EXISTS hstore;

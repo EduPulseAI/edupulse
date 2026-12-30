@@ -2,6 +2,8 @@
 #   docker compose up -d --build                 everything except auth-service
 #   docker compose up -d postgres redis kafka-1  infrastructure only
 #   docker compose --profile auth up -d --build  also auth-service (clone it into backend/ first)
+#   docker compose --profile bank up -d --build  also a local, empty question bank, from ../question-bank
+#                                                or QUESTION_BANK_DIR. Never the live one.
 #
 # Compose reads .env in this directory. Services here always use the local broker, registry
 # and database, whatever cloud values .env holds for the scripts in scripts/.
@@ -69,6 +71,7 @@ services:
       SPRING_PROFILES_ACTIVE: docker${AUTH0_ISSUER:+,auth0}
       AUTH0_ISSUER: ${AUTH0_ISSUER:-}
       AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
+      QUESTION_BANK_URL: ${QUESTION_BANK_URL:-http://question-bank:8080}
       BOOTSTRAP_SERVERS: kafka-1:9090
       <<: [*kafka-env, *database-env, *jwt-env, *gcp-env]
     volumes:
@@ -153,6 +156,29 @@ services:
       postgres:
         condition: service_healthy
 
+  # Lives in its own repository. Runs on this stack's database, Redis and Kafka.
+  question-bank:
+    profiles: [bank]
+    build: ${QUESTION_BANK_DIR:-../question-bank}/services/question-bank
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DATABASE_HOST: postgres
+      DATABASE_NAME: question_bank
+      REDIS_HOST: redis
+      BOOTSTRAP_SERVERS: kafka-1:9090
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      BASE_KAFKA_DEFAULTS_REPLICAS: 1
+      QUIZ_JWKS_URI: http://quiz-service:8080/.well-known/jwks.json
+      <<: [*database-env, *jwt-env]
+    ports:
+      - "8088:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      schema-registry:
+        condition: service_healthy
 
   redis:
     image: redis
