@@ -37,7 +37,8 @@ services = {
     timeout       = 60
     ingress       = "INGRESS_TRAFFIC_ALL"
     env_vars = {
-      SPRING_PROFILES_ACTIVE = "prod"
+      # aiven instead of confluent when engagement-service moves too; it reads this service's events
+      SPRING_PROFILES_ACTIVE = "prod,confluent"
       SERVER_PORT            = "8080"
       LOGGING_LEVEL_ROOT     = "INFO"
       GCP_REGION             = "us-central1"
