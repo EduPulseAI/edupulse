@@ -213,13 +213,15 @@ services:
       retries: 12
     restart: unless-stopped
 
-  # No service creates these, and the engagement stream stops if they are missing at startup
+  # No service creates the first two, and the engagement stream stops if they are missing at startup.
+  # The question bank creates the others, but quiz-service listens to them even without a local bank.
   kafka-topics:
     image: apache/kafka:4.1.1
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        for topic in quiz.answers session.events; do
+        for topic in quiz.answers session.events edu.question.created.v1 \
+            edu.question.version-created.v1 edu.question.tags-changed.v1 edu.question.retired.v1; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-1:9090 --create --if-not-exists --topic $$topic
         done
     depends_on:

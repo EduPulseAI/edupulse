@@ -59,7 +59,7 @@ flowchart LR
     kafka -->|answers| eng["Engagement<br/>scores answers"]
 ```
 
-The web app signs candidates in with Auth0 and the gateway passes their token to the quiz service. The quiz service reads questions from the bank with a token it signs itself and fetches prep lists from IMS. Quiz answers and bank events share Kafka, which is two clusters today.
+The web app signs candidates in with Auth0 and the gateway passes their token to the quiz service. The quiz service reads questions from the bank with a token it signs itself and fetches prep lists from IMS. Quiz answers and bank events share one Kafka cluster on Aiven, once EduPulse has moved off Confluent.
 
 ## Auth refactor
 
@@ -121,11 +121,11 @@ The quiz service keeps references to bank question versions, plus what the bank 
 4. The target is the current question’s intensity plus the bandit’s adjustment, which the frontend passes to `next` as `adjustment` (-2 to 2), clamped to the bank’s current scale.
 5. Read the chosen question from the bank once more. If it was retired or edited, rebuild the pool and choose again.
 
-The candidate pool is cached in Redis with a one-hour TTL and cleared when an editor saves options. Step 5 means a retired or edited question is never served from it, so the quiz service does not need the bank’s events yet: without them, a question that gains or loses a tag is noticed within the hour. The bank search has no intensity filter, which is why step 2 exists.
+The candidate pool is cached in Redis with a one-hour TTL and cleared when an editor saves options. Step 5 means a retired or edited question is never served from it, so the bank’s events only matter for questions that gain or lose a tag or are new: they clear the cache at once, and without them that is noticed within the hour. The bank search has no intensity filter, which is why step 2 exists.
 
 **Calling the bank.** The quiz service signs a five-minute token about itself (issuer `quiz-service`, audience `question-bank`) with its own RSA key, and the bank checks it with the public key at `/.well-known/jwks.json`. The bank gives it no roles, so it can only read. No student detail is sent. If the bank is down, `start` and `next` answer `503`, and answers can still be submitted.
 
-**Phase 3 so far.** Built in quiz-service: option sets, the bank client, and the MCQ quiz on bank questions (`V3`, `V4`). Sessions from before are closed, because their questions are not in the bank. A completed session is final: `next` answers `409`, and starting the topic again opens a new one. Prep mode, its IMS endpoint and `question_response` are built too (`V5`; `V8` in IMS). Still to do: the bank’s events. Before deploying: set `JWT_PRIVATE_KEY` (a PKCS#8 PEM RSA key), `QUESTION_BANK_URL` and `IMS_URL` for quiz-service (prep answers `503` without the last), and `QUIZ_JWKS_URI` for the bank.
+**Phase 3 so far.** Built in quiz-service: option sets, the bank client, and the MCQ quiz on bank questions (`V3`, `V4`). Sessions from before are closed, because their questions are not in the bank. A completed session is final: `next` answers `409`, and starting the topic again opens a new one. Prep mode, its IMS endpoint and `question_response` are built too (`V5`; `V8` in IMS). The bank’s events clear the cached pools, in the `aiven` profile. Before deploying: set `JWT_PRIVATE_KEY` (a PKCS#8 PEM RSA key), `QUESTION_BANK_URL` and `IMS_URL` for quiz-service (prep answers `503` without the last), and `QUIZ_JWKS_URI` for the bank.
 
 **Existing quiz-service questions.** Not imported. The bank-backed pool starts fresh, and the old tables are dropped in phase 4.
 
@@ -160,7 +160,12 @@ The quiz database gains two tables and changes three; the API loses question and
 **Events**
 
 - `quiz.answers` and `session.events` keep their topics. `QuizAnswer` gains optional `questionVersion` and `intensity`, both defaulting to null, so engagement-service keeps working. The schema is in the EduPulseAI/common repository, at src/main/avro/quiz/quiz-answer.avsc, and services get it through the edupulse-common artifact. Add the fields there and publish that artifact before changing the quiz service.
-- The quiz service starts consuming the bank’s four `edu.question.*.v1` topics. The bank’s recent commits point its Kafka and Schema Registry at Aiven, while the quiz service is configured for Confluent Cloud, so these are two different clusters today. Either EduPulse moves onto the bank’s cluster, or the quiz service holds a second consumer connection. This is an open decision below.
+- One Kafka cluster: EduPulse moves from Confluent Cloud to the Aiven cluster and Schema Registry that the bank and IMS share. quiz-service has a profile for each: `aiven` (TLS with a client certificate, basic auth for the registry) and `confluent` (API keys). The others get theirs with their 2.0.x upgrade.
+- engagement-service reads what quiz-service writes, and sse-service what both write, so those three switch at the same time. Until then quiz-service is deployed as `prod,confluent`, without the bank’s events. profile-service only uses its own topic and can move alone.
+- EduPulse has its own Aiven user. ACLs: admin, which includes creating them, on `quiz.answers`, `session.events`, `engagement.scores`, `adapt.actions` and `resume.uploads`, and read on `edu.question.*`. It must not reuse the certificate of IMS and the bank, because IMS publishes interview events on the same cluster. engagement-service will also need its internal `engagement-service-streams-*` topics.
+- No topic name is used twice: IMS has `session.status.changed` (JSON), the bank `edu.question.*.v1`. A name must have one owner, because the registry keeps one schema per topic (`<topic>-value`): with a second, incompatible schema the producer’s sends fail, and JSON bypasses the registry and breaks the readers. New EduPulse topics start with `edupulse.`.
+- quiz-service creates `quiz.answers` and `session.events` in its `aiven` profile. The tier allows replication factor 1 only, so engagement-service’s `replication-factor: 3` changes. Check the tier’s topic and partition limits first.
+- The quiz service listens to the bank’s four `edu.question.*.v1` topics itself, with one `@KafkaListener` and no new service. Any event clears the cached pools; the values are never decoded, so it needs none of the bank’s schemas.
 
 ## Migration plan
 
@@ -210,13 +215,13 @@ Every phase must pass the cases for the areas it touches, in the same style as t
 | P5 | Auth0 token on any other IMS endpoint, or an IMS token on this one   | `401`.                                                                                        |
 | E1 | Answer submitted                                                     | The event carries the bank question ID and version, and engagement-service still consumes it. |
 | E2 | Old consumer reads the new event                                     | Reads without error.                                                                          |
-| E3 | Bank `version-created` event                                         | The cached pool for that question’s tags is cleared.                                          |
+| E3 | Bank `version-created` event                                         | The cached pools are cleared.                                                                 |
 | E4 | Time spent on an answer                                              | Never negative.                                                                               |
 | X2 | After cutover                                                        | No route or code refers to auth-service.                                                      |
 
 ## Risks, decisions and open questions
 
-The largest risks are locking candidates out during the auth cutover and running two Kafka clusters. Three questions are still open.
+The largest risks are locking candidates out during the auth cutover and exposing IMS events on the shared Kafka cluster. Two questions are still open.
 
 **Decided**
 
@@ -237,7 +242,7 @@ The largest risks are locking candidates out during the auth cutover and running
 | Risk                                                            | Mitigation                                                                                                                  |
 |-----------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------|
 | Candidates locked out at cutover                                | Accept both auth-service and Auth0 tokens for one release using the starter’s multi-issuer trust, then remove auth-service. |
-| Two Kafka clusters (Confluent for EduPulse, Aiven for the bank) | Start with a second consumer connection in the quiz service. Decide on one cluster before engagement-service changes.       |
+| Kafka cluster shared with IMS and the bank                      | A separate Aiven user for EduPulse, with ACLs for its own topics and reading the bank’s. Switch quiz, engagement and sse together. |
 | Stale question pool                                             | Clear the Redis pool on bank events and keep the one-hour TTL as a backstop.                                                |
 | Difficulty and intensity are different ideas                    | Map by value on scale 1 at first, and store intensity on events so engagement history can be read by scale version.         |
 | Spring Boot 4.2 upgrade mixed with feature work                 | Upgrade quiz-service first as its own phase.                                                             |
@@ -245,7 +250,7 @@ The largest risks are locking candidates out during the auth cutover and running
 
 **Open questions**
 
-- [ ] Move EduPulse onto the bank’s Kafka cluster, or keep two clusters with a second consumer?
+- [x] Move EduPulse onto the bank’s Kafka cluster, or keep two clusters with a second consumer? Move to the bank’s Aiven cluster.
 - [ ] Does EduPulse need an instructor role? `sessions.instructor_id` exists today.
 - [x] Questions with no intensity: serve at the scale midpoint, or leave out of adaptive mode? Serve at the midpoint, shown as unranked.
 - [x] Import the existing quiz-service questions, or start the bank-backed pool fresh? Start fresh.
