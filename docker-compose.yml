@@ -72,6 +72,7 @@ services:
       AUTH0_ISSUER: ${AUTH0_ISSUER:-}
       AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
       QUESTION_BANK_URL: ${QUESTION_BANK_URL:-http://question-bank:8080}
+      IMS_URL: ${IMS_URL:-}
       BOOTSTRAP_SERVERS: kafka-1:9090
       <<: [*kafka-env, *database-env, *jwt-env, *gcp-env]
     volumes:

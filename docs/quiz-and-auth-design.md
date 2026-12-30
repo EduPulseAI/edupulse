@@ -90,7 +90,9 @@ Candidates sign in once with Auth0, every EduPulse service validates that token,
 
 **Linking existing accounts.** The frontend sent the auth-service user ID as the student ID, so old sessions and progress are keyed by it. `scripts/auth/link-students.sql` turns each user into a student with that ID straight after quiz-service first runs V2, and moves the ones with a GitHub account to their Auth0 subject at cutover. auth-service only has password sign-in, so there may be few or no GitHub accounts, and everyone else starts fresh. If auth-service `accounts` rows have provider GitHub, `providerAccountId` is the GitHub numeric ID. Compare it with the ID in the Auth0 subject, which is `github|` plus that number, rather than matching on email or name. Accounts that do not match start fresh. profile-service needs the same change: it finds a profile by the username in the token, so it needs the issuer and subject columns and the 2.0.x parent before candidates switch to Auth0.
 
-**IMS.** IMS accepts Auth0 candidate tokens on one new endpoint only, which returns the candidate’s question IDs and order with no client information. Accepting them everywhere is unsafe, because IMS’s process list is limited only for users with its own candidate role. IMS stores the Auth0 issuer and subject on the candidate record, and a marketer confirms each link.
+**IMS.** IMS accepts Auth0 candidate tokens on one new endpoint only, which returns the candidate’s question IDs and order with no client information. Accepting them everywhere is unsafe, because IMS’s process list is limited only for users with its own candidate role. IMS stores the Auth0 issuer and subject on the candidate record, and a marketer makes each link.
+
+The endpoint is `GET /edupulse/prep`, in its own security chain: Auth0 is not in IMS’s list of trusted issuers, so the token fails everywhere else. It needs `quiz:take` and answers `{"questionIds": [...]}`: the prep of each of the candidate’s scheduled interviews, the soonest first, each question once. An IMS marketer or admin links the account with `PUT /candidates/{id}/edupulse-account`, from the account ID the candidate gives them. Until then `start` in prep mode answers `403` with that ID. IMS needs `EDUPULSE_AUTH0_ISSUER` and `EDUPULSE_AUTH0_AUDIENCE`, the same values as EduPulse’s; without them the endpoint is closed.
 
 ## Quiz service and the question bank
 
@@ -108,7 +110,7 @@ The quiz service keeps references to bank question versions, plus what the bank 
 
 **Two practice modes**
 
-- **Prep review.** Open questions from the candidate’s own prep list, which IMS provides. The candidate rates each one. No options are needed.
+- **Prep review.** Open questions from the candidate’s own prep list, which IMS provides. The candidate rates each one from 1 (could not answer) to 5 (confident). No options are needed. The list is read from IMS at each step with the candidate’s own token and is not stored. Skipped questions come back after the last one, retired ones are left out, and `next` answers `204` when every question is rated. Tokens from auth-service cannot use prep.
 - **MCQ quiz.** Only questions whose current version has an option set for that same version. The bank’s MCQ approvals are not used: the pool can be thousands of questions, and an editor has already saved each option set. A new question version has no option set until someone adds one, so stale options are never shown against changed text.
 
 **Choosing the next question**
@@ -123,7 +125,7 @@ The candidate pool is cached in Redis with a one-hour TTL and cleared when an ed
 
 **Calling the bank.** The quiz service signs a five-minute token about itself (issuer `quiz-service`, audience `question-bank`) with its own RSA key, and the bank checks it with the public key at `/.well-known/jwks.json`. The bank gives it no roles, so it can only read. No student detail is sent. If the bank is down, `start` and `next` answer `503`, and answers can still be submitted.
 
-**Phase 3 so far.** Built in quiz-service: option sets, the bank client, and the MCQ quiz on bank questions (`V3`, `V4`). Sessions from before are closed, because their questions are not in the bank. A completed session is final: `next` answers `409`, and starting the topic again opens a new one. Still to do: prep mode with its IMS endpoint, `question_response`, and the bank’s events. Before deploying: set `JWT_PRIVATE_KEY` (a PKCS#8 PEM RSA key) and `QUESTION_BANK_URL` for quiz-service, and `QUIZ_JWKS_URI` for the bank.
+**Phase 3 so far.** Built in quiz-service: option sets, the bank client, and the MCQ quiz on bank questions (`V3`, `V4`). Sessions from before are closed, because their questions are not in the bank. A completed session is final: `next` answers `409`, and starting the topic again opens a new one. Prep mode, its IMS endpoint and `question_response` are built too (`V5`; `V8` in IMS). Still to do: the bank’s events. Before deploying: set `JWT_PRIVATE_KEY` (a PKCS#8 PEM RSA key), `QUESTION_BANK_URL` and `IMS_URL` for quiz-service (prep answers `503` without the last), and `QUIZ_JWKS_URI` for the bank.
 
 **Existing quiz-service questions.** Not imported. The bank-backed pool starts fresh, and the old tables are dropped in phase 4.
 
@@ -140,18 +142,18 @@ The quiz database gains two tables and changes three; the API loses question and
 | Table | Change |
 | --- | --- |
 | `mcq_option_set` (new) | `id`, `question_id`, `question_version`, `options` (JSON list of option ID and text), `correct_option_id`, `explanation`, `source` (MANUAL or AI), `created_by`, `created_at`. Append-only. The newest row for a question and version is current. |
-| `question_response` (new) | `id`, `student_id`, `session_id`, `question_id`, `question_version`, `kind` (MCQ or PREP), `chosen_option_id` or `rating`, `correct`, `time_spent_ms`, `answered_at`. Gives per-version history that today only exists as Kafka events and counters. |
+| `question_response` (new) | `id`, `student_id`, `session_id`, `question_id`, `question_version`, `kind` (MCQ or PREP), `chosen_option_id` and `correct`, or `rating` (1 to 5), `time_spent_ms`, `answered_at`. One row per answer or rating, never updated. Gives per-version history that otherwise only exists as Kafka events and counters. |
 | `students` | Add `idp_issuer` and `idp_subject`, unique together. Email is optional and no longer unique. `pwd_hash` is unused and is dropped in phase 4. |
-| `sessions` | `current_question_id` loses its foreign key and gains `current_question_version`. `current_option_set_id` pins the options the student saw, so an edit cannot change an open question. `topic_id` is new. `current_difficulty` becomes `current_intensity`. Prep mode adds `mode` later. |
+| `sessions` | `current_question_id` loses its foreign key and gains `current_question_version`. `current_option_set_id` pins the options the student saw, so an edit cannot change an open question. `topic_id` is new. `current_difficulty` becomes `current_intensity`. `mode` is MCQ or PREP; a prep session has no topic. |
 | `topics` | Add `tag_labels` (JSON) and `tag_mode` (ANY or ALL). |
 | `questions`, `answer_choices` | Dropped in phase 4. |
 
 **Quiz API.** The `/api/quiz` paths stay where they are.
 
-- `POST /api/quiz/sessions/start` takes a topic, and a `mode` once prep mode exists.
+- `POST /api/quiz/sessions/start` takes a `topicId`, or `mode: PREP` without one.
 - `GET /api/quiz/questions/next` returns question ID, version, text, tags and, in MCQ mode, the options without the correct flag.
 - `POST /api/quiz/answer/submit` returns the correct option and explanation. Option IDs are unique to an option set, so it needs no question version.
-- `POST /api/quiz/prep/ratings` records a self-rating for a prep question.
+- `POST /api/quiz/prep/ratings` records a self-rating (`sessionId`, `questionId`, `rating`) for the question the session is on. Ratings are not published as events.
 - `PUT /api/quiz/admin/questions/{id}/versions/{v}/options` writes an option set, and `GET` reads the current one with the correct option. Needs `options:write` or `options:read`.
 - Removed: question create and list, `POST /api/quiz/questions/generate`, and `/api/students`. The gateway drops its `/api/students` route.
 
@@ -202,6 +204,10 @@ Every phase must pass the cases for the areas it touches, in the same style as t
 | M4 | Second option set written for one version                            | The newest is used. The older row stays.                                                      |
 | M5 | Any `next` response in MCQ mode                                      | Never contains the correct option.                                                            |
 | P1 | Prep rating on a question                                            | Stored with question ID and version.                                                          |
+| P2 | Prep question skipped, or retired in the bank                        | Skipped: comes back after the last one. Retired: left out.                                    |
+| P3 | Prep list read from IMS                                              | IMS gets the candidate’s own token only, and returns question IDs only.                       |
+| P4 | Account not linked, empty list, IMS down, or an auth-service token   | `403` with the account ID, `404`, `503`, `403`. No session is created.                        |
+| P5 | Auth0 token on any other IMS endpoint, or an IMS token on this one   | `401`.                                                                                        |
 | E1 | Answer submitted                                                     | The event carries the bank question ID and version, and engagement-service still consumes it. |
 | E2 | Old consumer reads the new event                                     | Reads without error.                                                                          |
 | E3 | Bank `version-created` event                                         | The cached pool for that question’s tags is cleared.                                          |
