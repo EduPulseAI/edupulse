@@ -2,8 +2,10 @@
 #   docker compose up -d --build                 everything except auth-service
 #   docker compose up -d postgres redis kafka-1  infrastructure only
 #   docker compose --profile auth up -d --build  also auth-service (clone it into backend/ first)
-#   docker compose --profile bank up -d --build  also a local, empty question bank, from ../question-bank
-#                                                or QUESTION_BANK_DIR. Never the live one.
+#   docker compose --profile bank up -d --build  also a local question bank, from ../question-bank or
+#                                                QUESTION_BANK_DIR. Never the live one: it starts empty,
+#                                                and scripts/question-bank/copy-from-live.sh fills it.
+#   docker compose up -d pgadmin                 also pgAdmin, on http://localhost:5050
 #
 # Compose reads .env in this directory. Services here always use the local broker, registry
 # and database, whatever cloud values .env holds for the scripts in scripts/.
@@ -78,7 +80,7 @@ services:
     volumes:
       - ./infra/secure:/app/config:ro
     ports:
-      - "8081:8080"
+      - "8086:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -266,6 +268,44 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # No login, so it listens on this machine only. Already connected to the postgres above.
+  # Servers added by hand are kept in the volume.
+  pgadmin:
+    profiles: [tools]
+    image: dpage/pgadmin4:9
+    environment:
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      # The image requires these, but nothing asks for them
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: unused
+      PGPASS_FILE: /pgadmin4/pgpass
+    configs:
+      - source: pgadmin-servers
+        target: /pgadmin4/servers.json
+      - source: pgadmin-pgpass
+        target: /pgadmin4/pgpass
+    ports:
+      - "127.0.0.1:5050:80"
+    volumes:
+      - pgadmin:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+configs:
+  pgadmin-servers:
+    content: |
+      {"Servers": {"1": {
+        "Name": "EduPulse local", "Group": "Servers", "Host": "postgres", "Port": 5432,
+        "MaintenanceDB": "edupulse", "Username": "${DATABASE_USER:-default}",
+        "ConnectionParameters": {"sslmode": "prefer", "passfile": "/var/lib/pgadmin/.pgpass"}
+      }}}
+  pgadmin-pgpass:
+    content: |
+      postgres:5432:*:${DATABASE_USER:-default}:${DATABASE_PASSWORD:-password}
+
 volumes:
   kafka-1-data:
+  pgadmin:
   postgres:
