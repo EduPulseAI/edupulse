@@ -8,7 +8,7 @@ export const envSchema = z.object({
   AUTH_AUTH0_SECRET: z.string().min(1),
   AUTH_AUTH0_ISSUER: z.string().url(),
   AUTH_AUTH0_AUDIENCE: z.string().min(1),
-  QUIZ_API_URL: z.string(),
+  QUESTION_BANK_API_URL: z.string().optional(),
   /* schema end */
 });
 
@@ -27,5 +27,5 @@ export const AUTH_AUTH0_ID = process.env.AUTH_AUTH0_ID;
 export const AUTH_AUTH0_SECRET = process.env.AUTH_AUTH0_SECRET;
 export const AUTH_AUTH0_ISSUER = process.env.AUTH_AUTH0_ISSUER;
 export const AUTH_AUTH0_AUDIENCE = process.env.AUTH_AUTH0_AUDIENCE;
-export const QUIZ_API_URL = process.env.QUIZ_API_URL;
+export const QUESTION_BANK_API_URL = process.env.QUESTION_BANK_API_URL;
 /* vars end */

@@ -1,6 +1,6 @@
 import { ReactNode } from 'react';
 import Link from 'next/link';
-import { signOut } from '@feature/auth/server';
+import { auth, signOut } from '@feature/auth/server';
 import { Button } from '../../components/ui/common/button';
 import { PROJECT_NAME } from '../../lib/constants/metadata';
 
@@ -9,7 +9,9 @@ interface Props {
 }
 
 /** Signed-in pages: proxy.ts sends everyone else to /auth */
-function QuizLayout(props: Props) {
+async function QuizLayout(props: Props) {
+  const session = await auth();
+
   async function signOutAction() {
     'use server';
     await signOut();
@@ -23,6 +25,9 @@ function QuizLayout(props: Props) {
           <nav className="flex flex-1 gap-4 text-muted-foreground">
             <Link href="/quiz" className="hover:text-foreground">Topics</Link>
             <Link href="/quiz/prep" className="hover:text-foreground">Prep</Link>
+            {session?.user.permissions.includes('options:write') && (
+              <Link href="/quiz/questions" className="hover:text-foreground">Questions</Link>
+            )}
           </nav>
           <form action={signOutAction}>
             <Button type="submit" variant="ghost">Sign out</Button>
