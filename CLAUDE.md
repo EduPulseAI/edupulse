@@ -11,7 +11,7 @@ Guidance for coding assistants working on EduPulse.
 
 - `backend/*` are git submodules, each its own repository. Run `git submodule update --init`, commit inside the submodule first, then update the pointer here.
 - `auth-service` is listed in `Makefile` but is not a submodule. Clone `EduPulseAI/auth-service` into `backend/auth-service` when you need it. It is removed in phase 4.
-- The frontend is a separate repository, `EduPulseAI/quizzer-frontend`.
+- `frontend` is the Nx workspace for the web app (`apps/web`) and its feature libraries (`features/*`). It replaces the separate `EduPulseAI/quizzer-frontend` repository. Scaffold with the next-feature generators.
 - `docker-compose.yml` at the root builds and runs the local stack from each service's `Dockerfile`. See `backend/BUILD.md`.
 - `infra/kafka` and `infra/postgres` hold config for the local containers. `infra/terraform` holds `envs` and `modules`.
 - Shared Avro schemas live in `backend/common` (`src/main/avro`), published as `edupulse-common`.

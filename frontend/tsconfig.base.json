@@ -21,7 +21,12 @@
       "@feature/auth/*": ["features/auth/src/*"],
       "@edupulse/quiz": ["features/quiz/src/index.ts"],
       "@edupulse/quiz/server": ["features/quiz/src/server.ts"],
-      "@edupulse/quiz/*": ["features/quiz/src/*"]
+      "@edupulse/quiz/*": ["features/quiz/src/*"],
+      "@edupulse/question-bank": ["features/question-bank/src/index.ts"],
+      "@edupulse/question-bank/server": [
+        "features/question-bank/src/server.ts"
+      ],
+      "@edupulse/question-bank/*": ["features/question-bank/src/*"]
     }
   },
   "exclude": ["node_modules", "tmp"]
