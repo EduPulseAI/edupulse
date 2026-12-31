@@ -129,7 +129,7 @@ The candidate pool is cached in Redis with a one-hour TTL and cleared when an ed
 
 **Existing quiz-service questions.** Not imported. The bank-backed pool starts fresh, and the old tables are dropped in phase 4.
 
-**Writing options.** Editors and admins write option sets on a screen in EduPulse, through `PUT /api/quiz/admin/questions/{id}/versions/{v}/options`. Each set records whether a person or a model wrote it (`source`). It needs the `options:write` permission. Until someone is given the editor role in Auth0, only organization owners have it.
+**Writing options.** Editors and admins write option sets on a screen in EduPulse, through `PUT /api/quiz/admin/questions/{id}/versions/{v}/options`. Each set records whether a person or a model wrote it (`source`). It needs the `options:write` permission. Editors find the question with a search that quiz-service passes to the bank under its own token, so the bank still does not trust Auth0 and candidates cannot browse it. Question text passes through and is not stored. Until someone is given the editor role in Auth0, only organization owners have it.
 
 **Agents, later.** Under consideration, not designed: an MCP server on EduPulse so editors and candidates can use their own agent, for example to draft options for a question. EduPulse would then need no Gemini of its own. Keep every editor action a plain API call with its own role check, so an MCP server can be a thin layer over the same endpoints.
 
@@ -155,6 +155,7 @@ The quiz database gains two tables and changes three; the API loses question and
 - `POST /api/quiz/answer/submit` returns the correct option and explanation. Option IDs are unique to an option set, so it needs no question version.
 - `POST /api/quiz/prep/ratings` records a self-rating (`sessionId`, `questionId`, `rating`) for the question the session is on. Ratings are not published as events.
 - `PUT /api/quiz/admin/questions/{id}/versions/{v}/options` writes an option set, and `GET` reads the current one with the correct option. Needs `options:write` or `options:read`.
+- `GET /api/quiz/admin/questions` searches the bank's active questions by text (`q`) and tags (`tags`, `tagMode`), a page at a time, and says which already have options for their current version (`hasOptions`). Needs `options:write`.
 - Removed: question create and list, `POST /api/quiz/questions/generate`, and `/api/students`. The gateway drops its `/api/students` route.
 
 **Events**
@@ -194,7 +195,7 @@ Every phase must pass the cases for the areas it touches, in the same style as t
 | S1 | Active GitHub organization member signs in to EduPulse               | One student row is created, however many times they sign in.                                  |
 | S2 | User whose EduPulse role and organization membership were removed     | Refused by the Auth0 login action at the next sign-in. No student row for a new user.         |
 | S3 | Expired token, or a token from another issuer, sent to the quiz API  | `401`.                                                                                        |
-| S4 | Token without `options:write` sent to the admin option endpoint      | `403`.                                                                                        |
+| S4 | Token without `options:write` sent to write options or search        | `403`.                                                                                        |
 | S5 | Candidate token sent straight to the bank                            | `401`. The bank does not trust Auth0 as an issuer.                                            |
 | L1 | Old account with a GitHub ID that matches the Auth0 subject          | Linked, progress rows kept.                                                                   |
 | L2 | Old account with no match                                            | New student, nothing merged.                                                                  |
