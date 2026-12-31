@@ -65,6 +65,15 @@ it('answers null when a prep session has no more questions', async () => {
   expect(await actions.getNextQuestion({ sessionId: session })).toMatchObject({ success: true, data: null });
 });
 
+it('names the setting when something else answers', async () => {
+  answer = { status: 200 };
+
+  const response = await actions.getTopics();
+
+  expect(response.success).toBe(false);
+  expect(response.message).toContain('Check QUIZ_API_URL');
+});
+
 it('passes on what quiz-service says went wrong', async () => {
   answer = { status: 403, body: { type: 'about:blank', title: 'Forbidden', status: 403, detail: 'Account not linked' } };
 

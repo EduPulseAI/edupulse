@@ -26,4 +26,15 @@ export const api = new ApiClient({
   },
 });
 
+// Something else on that address can answer 200 without being quiz-service.
+// Fail here, naming the setting, rather than on the first missing field.
+api.axios.interceptors.response.use((response) => {
+  if (response.status !== 204 && typeof response.data !== 'object') {
+    throw new Error(
+      `${QUIZ_API_URL} did not answer like quiz-service. Check QUIZ_API_URL.`,
+    );
+  }
+  return response;
+});
+
 export default api;
