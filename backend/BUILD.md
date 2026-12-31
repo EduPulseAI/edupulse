@@ -11,19 +11,21 @@ docker compose up -d --build                        # everything except auth-ser
 docker compose up -d --build quiz-service           # one service and what it depends on
 docker compose up -d postgres redis kafka-1 schema-registry   # infrastructure only
 docker compose --profile auth up -d --build         # also auth-service, once cloned
-docker compose --profile bank up -d --build         # also a local, empty question bank on port 8088
+docker compose --profile bank up -d --build         # also a local question bank on port 8088, empty until scripts/question-bank/copy-from-live.sh fills it
+docker compose up -d pgadmin                        # also pgAdmin, connected to the local Postgres
 ```
 
 | Service            | Host port |
 |--------------------|-----------|
 | api-gateway        | 8080      |
-| quiz-service       | 8081      |
 | engagement-service | 8082      |
 | sse-service        | 8083      |
 | profile-service    | 8084      |
 | auth-service       | 8085      |
+| quiz-service       | 8086      |
 | question-bank      | 8088      |
 | schema-registry    | 8090      |
+| pgadmin            | 5050      |
 | eureka-server      | 8761      |
 
 A Postgres volume from before the bank was added needs its database once: `docker compose exec postgres createdb -U default question_bank`.
