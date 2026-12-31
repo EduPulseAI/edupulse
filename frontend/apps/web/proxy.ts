@@ -6,11 +6,14 @@ import { auth } from '@feature/auth/server';
 // components. The proxy runs on the Node.js runtime, so it can use the auth
 // feature's server entry.
 export const proxy = auth((request) => {
-  // request.auth is the session (null when signed out). Route protection
-  // goes here, e.g.:
-  // if (!request.auth && request.nextUrl.pathname.startsWith('/dashboard')) {
-  //   return NextResponse.redirect(new URL('/auth', request.nextUrl));
-  // }
+  // request.auth is the session (null when signed out)
+  const { pathname, search } = request.nextUrl;
+  const signedIn = request.auth && !request.auth.error;
+  if (!signedIn && /^\/quiz(\/|$)/.test(pathname)) {
+    const signIn = new URL('/auth', request.nextUrl);
+    signIn.searchParams.set('callbackUrl', pathname + search);
+    return NextResponse.redirect(signIn);
+  }
   // Still check auth() in server actions, route handlers and data access:
   // the proxy only covers the routes the matcher below includes.
   return NextResponse.next();

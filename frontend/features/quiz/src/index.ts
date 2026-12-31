@@ -1,3 +1,4 @@
+export * from './hooks/use-complete-session';
 export * from './hooks/use-get-next-question';
 export * from './hooks/use-get-topics';
 export * from './hooks/use-rate-question';

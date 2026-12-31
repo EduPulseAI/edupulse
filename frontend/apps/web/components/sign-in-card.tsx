@@ -36,7 +36,7 @@ export function SignInCard({ user, error, signInAction, signOutAction }: Props) 
         </CardHeader>
         <CardFooter className="gap-2">
           <Button asChild>
-            <Link href="/">Continue</Link>
+            <Link href="/quiz">Continue</Link>
           </Button>
           <form action={signOutAction}>
             <Button type="submit" variant="outline">Sign out</Button>

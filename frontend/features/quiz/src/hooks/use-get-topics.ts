@@ -7,6 +7,7 @@ import type { GetTopicsRequest } from '../lib/types/topic';
 
 export function useGetTopics(options?: GetTopicsRequest) {
   return useQuery({
+    throwOnError: false, // shown where it happened, not on the error page
     queryKey: ['topics', options],
     queryFn: async () => {
       const response = await getTopicsAction(options);

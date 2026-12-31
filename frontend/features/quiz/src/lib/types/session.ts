@@ -19,3 +19,12 @@ export type StartSessionResponse = {
   /** The first question, or the open one when an unfinished session is resumed */
   question: QuizQuestion;
 };
+
+/**
+ * [complete-session]
+ * next-feature@0.2.4
+ * December 30th 2026, 8:40:56 pm
+ */
+export const completeSessionSchema = z.object({ sessionId: z.string().uuid() });
+export type CompleteSessionRequest = z.infer<typeof completeSessionSchema>;
+export type CompleteSessionResponse = { eventId: string };

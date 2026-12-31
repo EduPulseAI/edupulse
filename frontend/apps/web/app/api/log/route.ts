@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { logger } from '@edupulse/web/lib/config/logging';
+import { logger } from '../../../lib/config/logging';
 
 interface ClientLogPayload {
   level: string;

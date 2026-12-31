@@ -1,4 +1,4 @@
-import { PROJECT_DESCRIPTION, PROJECT_NAME } from '@edupulse/web/lib/constants/metadata';
+import { PROJECT_DESCRIPTION, PROJECT_NAME } from '../lib/constants/metadata';
 import type { Metadata } from 'next';
 import { ReactNode } from 'react';
 import './global.css';

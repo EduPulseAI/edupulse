@@ -42,6 +42,8 @@ it.each([
   ['getTopics', { size: 50 }, 'GET', '/api/quiz/topics?size=50', undefined],
   ['startSession', { topicId: other }, 'POST', '/api/quiz/sessions/start', { topicId: other }],
   ['startSession', { mode: 'PREP' }, 'POST', '/api/quiz/sessions/start', { mode: 'PREP' }],
+  ['completeSession', { sessionId: session }, 'POST', '/api/quiz/sessions/event',
+    { sessionId: session, eventType: 'COMPLETED' }],
   ['getNextQuestion', { sessionId: session, adjustment: -1 }, 'GET',
     `/api/quiz/questions/next?sessionId=${session}&adjustment=-1`, undefined],
   ['submitAnswer', { sessionId: session, answerId: other }, 'POST', '/api/quiz/answer/submit',

@@ -11,7 +11,7 @@ interface Props {
 async function AuthPage(props: Props) {
   const [session, params] = await Promise.all([auth(), props.searchParams]);
   const error = typeof params.error === 'string' ? params.error : session?.error;
-  const callbackUrl = typeof params.callbackUrl === 'string' ? params.callbackUrl : '/';
+  const callbackUrl = typeof params.callbackUrl === 'string' ? params.callbackUrl : '/quiz';
 
   async function signInAction() {
     'use server';

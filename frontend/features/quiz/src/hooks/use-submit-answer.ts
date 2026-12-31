@@ -7,6 +7,7 @@ import type { SubmitAnswerRequest } from '../lib/types/answer';
 
 export function useSubmitAnswer() {
   return useMutation({
+    throwOnError: false, // shown where it happened, not on the error page
     mutationFn: async (options: SubmitAnswerRequest) => {
       const response = await submitAnswerAction(options);
 

@@ -7,6 +7,7 @@ import type { RateQuestionRequest } from '../lib/types/rating';
 
 export function useRateQuestion() {
   return useMutation({
+    throwOnError: false, // shown where it happened, not on the error page
     mutationFn: async (options: RateQuestionRequest) => {
       const response = await rateQuestionAction(options);
 

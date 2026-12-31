@@ -11,6 +11,7 @@ import type { GetNextQuestionRequest } from '../lib/types/question';
  */
 export function useGetNextQuestion() {
   return useMutation({
+    throwOnError: false, // shown where it happened, not on the error page
     mutationFn: async (options: GetNextQuestionRequest) => {
       const response = await getNextQuestionAction(options);
 

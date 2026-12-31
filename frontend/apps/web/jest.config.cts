@@ -1,7 +1,7 @@
 const nextJest = require('next/jest.js');
 
 const createJestConfig = nextJest({
-  dir: './',
+  dir: __dirname,
 });
 
 const config = {
@@ -15,4 +15,8 @@ const config = {
   testEnvironment: 'jsdom',
 };
 
-module.exports = createJestConfig(config);
+// next/jest ignores all of node_modules, but the client is published as ES modules only
+module.exports = async () => ({
+  ...(await createJestConfig(config)()),
+  transformIgnorePatterns: ['/node_modules/(?!(\\.pnpm/)?@next-feature)'],
+});
