@@ -1,0 +1,31 @@
+{
+  "name": "@edupulse/quiz",
+  "version": "0.0.1",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js",
+      "default": "./index.js"
+    },
+    "./server": {
+      "types": "./server.d.ts",
+      "import": "./server.js",
+      "default": "./server.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "type": "module",
+  "dependencies": {
+    "@next-feature/client": "^0.2.4",
+    "server-only": "^0.0.1",
+    "zod": "^3.24.4"
+  },
+  "peerDependencies": {
+    "@feature/auth": "^0.0.1",
+    "@tanstack/react-query": "^5.75.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}
