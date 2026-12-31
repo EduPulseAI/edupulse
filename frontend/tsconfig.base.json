@@ -1,0 +1,28 @@
+{
+  "compileOnSave": false,
+  "compilerOptions": {
+    "rootDir": ".",
+    "sourceMap": true,
+    "declaration": false,
+    "moduleResolution": "node",
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "target": "es2015",
+    "module": "esnext",
+    "lib": ["es2020", "dom"],
+    "skipLibCheck": true,
+    "skipDefaultLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@edupulse/web/*": ["apps/web/*"],
+      "@feature/auth": ["features/auth/src/index.ts"],
+      "@feature/auth/server": ["features/auth/src/server.ts"],
+      "@feature/auth/*": ["features/auth/src/*"],
+      "@edupulse/quiz": ["features/quiz/src/index.ts"],
+      "@edupulse/quiz/server": ["features/quiz/src/server.ts"],
+      "@edupulse/quiz/*": ["features/quiz/src/*"]
+    }
+  },
+  "exclude": ["node_modules", "tmp"]
+}
