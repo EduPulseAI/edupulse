@@ -71,6 +71,9 @@ async function assignRole(userId, name, { AUTH0_DOMAIN, MANAGEMENT_CLIENT_ID, MA
 async function request(url, options) {
   const response = await fetch(url, { ...options, signal: AbortSignal.timeout(5000) });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`${new URL(url).host} answered ${response.status}`);
+  if (!response.ok) {
+    const { error_description: description, message } = await response.json().catch(() => ({}));
+    throw new Error(`${new URL(url).host} answered ${response.status}: ${description ?? message ?? 'no reason given'}`);
+  }
   return response.status === 204 ? {} : response.json();
 }
